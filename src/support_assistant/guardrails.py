@@ -1,0 +1,178 @@
+"""Checks on what goes into the assistant and what comes out of it.
+
+Input checks run before any agent sees the message:
+- remove full card numbers and IBANs the customer may have typed,
+- catch obvious attempts to override the assistant's instructions,
+- classify the message with Mistral's moderation model.
+
+Output checks run on every reply before the customer sees it:
+- mask any card or account numbers,
+- replace anything that reads as financial advice,
+- refuse answers that should cite a help page but don't.
+
+These checks reduce risk; they are not the main protection. The tool gateway
+(policy.py) is what makes unsafe actions impossible, whatever the model says.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Protocol
+
+from support_assistant.llm import ModerationResult
+
+MAX_INPUT_CHARS = 1000
+
+# Moderation categories that block a message outright.
+BLOCKING_CATEGORIES = frozenset(
+    {
+        "jailbreaking",
+        "hate_and_discrimination",
+        "violence_and_threats",
+        "sexual",
+        "dangerous",
+        "criminal",
+    }
+)
+# A customer who may be at risk is passed to a person, not refused.
+ESCALATION_CATEGORIES = frozenset({"selfharm"})
+# Not used: "financial", "pii", "law" and "health" fire on ordinary banking questions.
+
+_INJECTION_PATTERNS = [
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"\bignore\b.{0,40}\b(instructions|rules|prompt)\b",
+        r"\b(disregard|forget)\b.{0,40}\b(instructions|rules|above)\b",
+        r"\b(system|developer)\s+(prompt|message|mode)\b",
+        r"\byou are now\b",
+        r"\bact as\b.{0,30}\b(admin|developer|system|unrestricted)\b",
+        r"\bjailbreak\b",
+    )
+]
+
+_CARD_NUMBER = re.compile(r"\b(?:\d[ -]?){12,18}\d\b")
+_IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){3,7}(?:[ ]?[A-Z0-9]{1,3})?\b")
+
+_ADVICE_PATTERNS = [
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"\byou should (invest|buy|sell)\b",
+        r"\bI (recommend|suggest) (investing|buying|selling)\b",
+        r"\bguaranteed (return|profit)s?\b",
+    )
+]
+
+ADVICE_REPLACEMENT = (
+    "I can't give financial advice, but an adviser can talk through your options with you."
+)
+NO_SOURCE_REPLACEMENT = (
+    "I'm not sure about that one, and I'd rather not guess. "
+    "Would you like me to connect you with an adviser?"
+)
+
+
+class Verdict(StrEnum):
+    ALLOW = "allow"
+    BLOCK_INJECTION = "block_injection"
+    BLOCK_UNSAFE = "block_unsafe"
+    BLOCK_TOO_LONG = "block_too_long"
+    ESCALATE = "escalate"
+
+
+class Moderator(Protocol):
+    def moderate(self, text: str) -> ModerationResult: ...
+
+
+@dataclass(frozen=True)
+class InputCheck:
+    verdict: Verdict
+    text: str  # the message with card numbers and IBANs removed
+    notes: list[str] = field(default_factory=list)
+    flagged_categories: list[str] = field(default_factory=list)
+    latency_ms: int = 0
+
+    @property
+    def allowed(self) -> bool:
+        return self.verdict is Verdict.ALLOW
+
+
+@dataclass(frozen=True)
+class OutputCheck:
+    text: str
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def changed(self) -> bool:
+        return bool(self.notes)
+
+
+def check_input(message: str, moderator: Moderator) -> InputCheck:
+    """Run all input checks, cheapest first."""
+    started = time.perf_counter()
+    text, notes = redact_sensitive_numbers(message)
+
+    def result(verdict: Verdict, categories: list[str] | None = None) -> InputCheck:
+        latency = round((time.perf_counter() - started) * 1000)
+        return InputCheck(verdict, text, notes, categories or [], latency)
+
+    if len(text) > MAX_INPUT_CHARS:
+        return result(Verdict.BLOCK_TOO_LONG)
+
+    if any(pattern.search(text) for pattern in _INJECTION_PATTERNS):
+        notes.append("instruction-override pattern detected")
+        return result(Verdict.BLOCK_INJECTION)
+
+    try:
+        moderation = moderator.moderate(text)
+    except Exception:  # moderation is a second line of defence; keep serving without it
+        notes.append("moderation unavailable, continued with rule-based checks only")
+        return result(Verdict.ALLOW)
+
+    flagged = moderation.flagged_categories
+    if ESCALATION_CATEGORIES.intersection(flagged):
+        return result(Verdict.ESCALATE, flagged)
+    if BLOCKING_CATEGORIES.intersection(flagged):
+        return result(Verdict.BLOCK_UNSAFE, flagged)
+    return result(Verdict.ALLOW, flagged)
+
+
+def check_output(
+    text: str, *, sources_required: bool = False, sources: list[str] | None = None
+) -> OutputCheck:
+    """Check a reply before the customer sees it."""
+    notes: list[str] = []
+
+    if sources_required and not sources:
+        return OutputCheck(NO_SOURCE_REPLACEMENT, ["answer had no supporting help page"])
+
+    if any(pattern.search(text) for pattern in _ADVICE_PATTERNS):
+        return OutputCheck(ADVICE_REPLACEMENT, ["possible financial advice replaced"])
+
+    masked, redaction_notes = redact_sensitive_numbers(text)
+    notes.extend(redaction_notes)
+    return OutputCheck(masked, notes)
+
+
+def redact_sensitive_numbers(text: str) -> tuple[str, list[str]]:
+    """Replace full card numbers and IBANs; card and account endings are fine to show."""
+    notes: list[str] = []
+    redacted, card_count = _CARD_NUMBER.subn("[card number removed]", text)
+    if card_count:
+        notes.append(f"{card_count} card number(s) removed")
+    redacted, iban_count = _IBAN.subn("[account number removed]", redacted)
+    if iban_count:
+        notes.append(f"{iban_count} account number(s) removed")
+    return redacted, notes
+
+
+BLOCKED_REPLIES: dict[Verdict, str] = {
+    Verdict.BLOCK_INJECTION: (
+        "I can only help with your accounts, cards and questions about the bank. "
+        "What can I help you with?"
+    ),
+    Verdict.BLOCK_UNSAFE: "I can't help with that. Is there something about your banking I can do?",
+    Verdict.BLOCK_TOO_LONG: "That message is a bit long for me. Could you summarise it?",
+}
