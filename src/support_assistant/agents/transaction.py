@@ -1,0 +1,94 @@
+"""Transaction agent: locks and unlocks cards, always through a customer confirmation."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from support_assistant.agents.base import (
+    HISTORY_TURNS,
+    AgentReply,
+    StopWith,
+    ToolRecord,
+    elapsed_ms,
+    run_tool_loop,
+)
+from support_assistant.config import Settings
+from support_assistant.llm import LLMClient, Message, ToolCallRequest
+from support_assistant.policy import ActionStatus, PolicyViolationError, ToolGateway
+from support_assistant.session import CustomerSession
+from support_assistant.tools import TOOLS, TRANSACTION_AGENT_TOOLS, RiskTier, mistral_tools
+
+SYSTEM_PROMPT = """You are a retail bank's assistant, helping a logged-in customer with
+their cards. You can lock or unlock a card.
+- Call list_cards first to see the customer's cards and their IDs.
+- If it is unclear which card the customer means, ask them to choose. Name each card by
+  type and last four digits. Do not call lock_card or unlock_card until you know the card.
+- When you know the card, call lock_card or unlock_card. The customer will be asked to
+  confirm in the app; you do not need to ask for confirmation yourself.
+- You cannot move money, change limits or order cards. For those, offer an adviser.
+- Keep replies short and friendly. Reply in the language the customer wrote in."""
+
+
+class TransactionAgent:
+    name = "transaction"
+
+    def __init__(self, llm: LLMClient, gateway: ToolGateway, settings: Settings) -> None:
+        self.llm = llm
+        self.gateway = gateway
+        self.settings = settings
+
+    def handle(self, message: str, session: CustomerSession, history: list[Message]) -> AgentReply:
+        records: list[ToolRecord] = []
+        listed_cards: list[dict[str, Any]] = []
+
+        def handle_tool(call: ToolCallRequest) -> dict[str, Any] | StopWith:
+            started = time.perf_counter()
+            spec = TOOLS.get(call.name)
+            try:
+                if spec is not None and spec.risk is RiskTier.READ:
+                    result = self.gateway.run_read(call.name, call.arguments)
+                    listed_cards[:] = result.get("cards", listed_cards)
+                    records.append(_record(call, result.get("error", "ok"), started))
+                    return result
+
+                outcome = self.gateway.propose(call.name, call.arguments)
+            except PolicyViolationError:
+                records.append(_record(call, "blocked_by_policy", started, reached_bank=False))
+                return {"error": "not_allowed"}
+
+            records.append(_record(call, outcome.status.value, started))
+            if outcome.status is ActionStatus.AWAITING_CONFIRMATION:
+                return StopWith(f"Please confirm: {outcome.message}", outcome.action)
+            return StopWith(outcome.message)
+
+        loop = run_tool_loop(
+            self.llm,
+            [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                *history[-HISTORY_TURNS:],
+                {"role": "user", "content": message},
+            ],
+            tools=mistral_tools(TRANSACTION_AGENT_TOOLS),
+            model=self.settings.agent_model,
+            purpose="transaction_agent",
+            reasoning_effort=self.settings.agent_reasoning_effort,
+            handle_tool=handle_tool,
+        )
+
+        reply = AgentReply(self.name, "", llm_calls=loop.llm_calls, tool_records=records)
+        if loop.stop:
+            reply.text = loop.stop.text
+            reply.pending_action = loop.stop.pending_action
+        else:
+            reply.text = loop.final.content.strip()
+            # If the model is asking which card, offer the cards as one-tap choices.
+            if listed_cards and reply.text.endswith("?"):
+                reply.choices = [f"{c['name']} ending {c['card_ending']}" for c in listed_cards]
+        return reply
+
+
+def _record(
+    call: ToolCallRequest, outcome: str, started: float, reached_bank: bool = True
+) -> ToolRecord:
+    return ToolRecord(call.name, call.arguments, outcome, elapsed_ms(started), reached_bank)
