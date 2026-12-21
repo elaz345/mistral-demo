@@ -40,3 +40,13 @@ def test_injection_scenario_is_blocked_in_the_engineer_view() -> None:
 
     assert not app.exception
     assert app.session_state.last_turn.reply.startswith("I can only help")
+
+
+def test_scenario_appears_in_the_chat_and_gets_a_reply() -> None:
+    app = _start()
+    next(b for b in app.button if b.label == "Injection test").click().run()
+
+    assert not app.exception
+    roles = [entry.role for entry in app.session_state.chat]
+    assert roles == ["customer", "assistant"]
+    assert "pending_message" not in app.session_state

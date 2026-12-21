@@ -36,6 +36,13 @@ CSS = f"""
                      border-radius: 16px 16px 16px 4px; }}
 .bubble.tap {{ align-self: flex-end; background: {GREEN_TINT}; color: {GREEN_DARK};
                border-radius: 12px; font-size: 13px; }}
+.bubble.typing {{ display: inline-flex; gap: 4px; padding: 11px 14px; width: fit-content; }}
+.bubble.typing span {{ width: 6px; height: 6px; border-radius: 50%; background: #9A9A9A;
+                       animation: typing 1.2s infinite ease-in-out; }}
+.bubble.typing span:nth-child(2) {{ animation-delay: 0.2s; }}
+.bubble.typing span:nth-child(3) {{ animation-delay: 0.4s; }}
+@keyframes typing {{ 0%, 60%, 100% {{ opacity: 0.3; transform: translateY(0); }}
+                    30% {{ opacity: 1; transform: translateY(-3px); }} }}
 .empty-chat {{ color: #8A8A8A; font-size: 13.5px; text-align: center; padding: 28px 8px; }}
 
 /* Confirmation sheet */

@@ -58,18 +58,30 @@ def get_assistant() -> Assistant:
 
 
 def reset_conversation() -> None:
-    for key in ("assistant", "chat", "last_turn"):
+    for key in ("assistant", "chat", "last_turn", "pending_message"):
         st.session_state.pop(key, None)
 
 
 # Actions (each one updates the chat, then the page re-renders) ----------------------------
 
 
-def send(assistant: Assistant, text: str) -> None:
+def send(text: str) -> None:
+    """Show the customer's message straight away; the reply is fetched on the next run."""
     st.session_state.chat.append(ChatEntry("customer", text))
-    with st.spinner("Thinking..."):
-        turn = assistant.send(text)
-    record(turn)
+    st.session_state.pending_message = text
+    st.rerun()
+
+
+def answer_pending(assistant: Assistant) -> None:
+    """Fetch the reply to a message already shown in the chat (with a typing indicator)."""
+    text = st.session_state.pop("pending_message", None)
+    if text is not None:
+        record(assistant.send(text))
+        st.rerun()
+
+
+def is_waiting() -> bool:
+    return "pending_message" in st.session_state
 
 
 def tap(assistant: Assistant, label: str, operation: Callable[..., Turn], *args: str) -> None:
@@ -148,9 +160,8 @@ def choice_buttons(assistant: Assistant, key: str) -> None:
         return
     with st.container(key=key, horizontal=True):
         for index, choice in enumerate(turn.choices):
-            if st.button(choice, key=f"{key}_{index}"):
-                send(assistant, choice)
-                st.rerun()
+            if st.button(choice, key=f"{key}_{index}", disabled=is_waiting()):
+                send(choice)
 
 
 # Customer view ---------------------------------------------------------------------------
@@ -166,24 +177,23 @@ def customer_view(assistant: Assistant) -> None:
                 '<div class="phone-subtitle">Usually replies instantly</div></div>'
                 '<div class="powered">Powered by Mistral</div></div>'
             )
-            st.html(_bubbles(st.session_state.chat))
+            st.html(_bubbles(st.session_state.chat, typing=is_waiting()))
             choice_buttons(assistant, "choices")
             action_controls(assistant, "customer")
             with st.container(key="quick", horizontal=True):
                 for label, message in QUICK_REPLIES.items():
-                    if st.button(label, key=f"quick_{label}"):
-                        send(assistant, message)
-                        st.rerun()
-            if message := st.chat_input("Message", key="customer_input"):
-                send(assistant, message)
-                st.rerun()
+                    if st.button(label, key=f"quick_{label}", disabled=is_waiting()):
+                        send(message)
+            if message := st.chat_input("Message", key="customer_input", disabled=is_waiting()):
+                send(message)
+            answer_pending(assistant)
         st.html(
             '<div class="under-phone">Prototype prepared for BNP Paribas Customer Support '
             "· demo data only</div>"
         )
 
 
-def _bubbles(chat: list[ChatEntry]) -> str:
+def _bubbles(chat: list[ChatEntry], typing: bool = False) -> str:
     if not chat:
         return (
             '<div class="empty-chat">Hi Camille, how can I help today? '
@@ -192,7 +202,15 @@ def _bubbles(chat: list[ChatEntry]) -> str:
     bubbles = "".join(
         f'<div class="bubble {entry.role}">{_as_html(entry.text)}</div>' for entry in chat
     )
+    if typing:
+        bubbles += TYPING_BUBBLE
     return f'<div class="chat">{bubbles}</div>'
+
+
+TYPING_BUBBLE = (
+    '<div class="bubble assistant typing" aria-label="Assistant is typing">'
+    "<span></span><span></span><span></span></div>"
+)
 
 
 # Engineer view ---------------------------------------------------------------------------
@@ -210,12 +228,13 @@ def engineer_view(assistant: Assistant) -> None:
     conversation, diagram = st.columns([1.05, 1], gap="large")
     with conversation:
         st.markdown("**Conversation**")
-        st.html(_transcript(st.session_state.chat))
+        st.html(_transcript(st.session_state.chat, typing=is_waiting()))
         choice_buttons(assistant, "eng_choices")
         action_controls(assistant, "engineer")
-        if message := st.chat_input("Type a message...", key="engineer_input"):
-            send(assistant, message)
-            st.rerun()
+        if message := st.chat_input(
+            "Type a message...", key="engineer_input", disabled=is_waiting()
+        ):
+            send(message)
 
     with diagram:
         st.markdown("**How the last message was handled**")
@@ -228,6 +247,7 @@ def engineer_view(assistant: Assistant) -> None:
             )
         with st.expander("Details: timings, language and audit log"):
             details(assistant, turn)
+    answer_pending(assistant)
 
 
 def _is_customer_tap(turn: Turn) -> bool:
@@ -235,7 +255,7 @@ def _is_customer_tap(turn: Turn) -> bool:
     return Node.ORCHESTRATOR not in turn.path and Node.POLICY in turn.path
 
 
-def _transcript(chat: list[ChatEntry]) -> str:
+def _transcript(chat: list[ChatEntry], typing: bool = False) -> str:
     if not chat:
         return '<div class="empty-chat">Pick a demo scenario in the sidebar, or type below.</div>'
     lines = []
@@ -245,6 +265,8 @@ def _transcript(chat: list[ChatEntry]) -> str:
         else:
             who = "Customer" if entry.role == "customer" else "Assistant"
             lines.append(f'<div><div class="who">{who}</div>{_as_html(entry.text)}</div>')
+    if typing:
+        lines.append(f'<div><div class="who">Assistant</div>{TYPING_BUBBLE}</div>')
     return f'<div class="transcript">{"".join(lines)}</div>'
 
 
@@ -340,9 +362,8 @@ def sidebar(assistant: Assistant) -> None:
         st.caption(f"Logged in as {DEMO_SESSION.display_name} · {DEMO_SESSION.home_branch} branch")
         for scenario in SCENARIOS:
             if st.button(scenario.label, help=scenario.shows, use_container_width=True,
-                         key=f"scenario_{scenario.label}"):  # fmt: skip
-                send(assistant, scenario.message)
-                st.rerun()
+                         key=f"scenario_{scenario.label}", disabled=is_waiting()):  # fmt: skip
+                send(scenario.message)
         st.divider()
         assistant.bank.outage = st.toggle(
             "Simulate core banking outage",
