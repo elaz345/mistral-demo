@@ -14,5 +14,6 @@ from dataclasses import dataclass
 class CustomerSession:
     customer_id: str
     display_name: str
+    home_branch: str | None = None
     authenticated: bool = True
     channel: str = "mobile_app"
