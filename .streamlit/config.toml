@@ -1,0 +1,13 @@
+# Fixed light theme so the demo looks the same whatever the laptop's setting.
+[theme]
+base = "light"
+primaryColor = "#1F7A55"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3F3F1"
+textColor = "#1F1F1F"
+
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false

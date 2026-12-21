@@ -159,12 +159,13 @@ def check_output(
 def redact_sensitive_numbers(text: str) -> tuple[str, list[str]]:
     """Replace full card numbers and IBANs; card and account endings are fine to show."""
     notes: list[str] = []
-    redacted, card_count = _CARD_NUMBER.subn("[card number removed]", text)
-    if card_count:
-        notes.append(f"{card_count} card number(s) removed")
-    redacted, iban_count = _IBAN.subn("[account number removed]", redacted)
+    # IBANs first: their digits would otherwise also match the card number pattern.
+    redacted, iban_count = _IBAN.subn("[account number removed]", text)
     if iban_count:
         notes.append(f"{iban_count} account number(s) removed")
+    redacted, card_count = _CARD_NUMBER.subn("[card number removed]", redacted)
+    if card_count:
+        notes.append(f"{card_count} card number(s) removed")
     return redacted, notes
 
 

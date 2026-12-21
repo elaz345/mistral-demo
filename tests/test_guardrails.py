@@ -92,10 +92,11 @@ def test_card_number_is_removed_before_the_model_sees_it() -> None:
 # Output -----------------------------------------------------------------------------------
 
 
-def test_iban_in_reply_is_masked() -> None:
+def test_iban_is_masked_and_labelled_as_an_account_number() -> None:
     text, notes = redact_sensitive_numbers("Your IBAN is FR76 3000 6000 0112 3456 7890 189.")
     assert "3000" not in text
-    assert notes
+    assert "[account number removed]" in text
+    assert notes == ["1 account number(s) removed"]
 
 
 def test_card_ending_is_left_alone() -> None:

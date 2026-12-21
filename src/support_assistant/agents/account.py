@@ -27,7 +27,8 @@ their own accounts. Use the tools to look up balances and recent transactions.
   trying again shortly. If it returns "not_found", say you couldn't find that account.
 - You cannot move money. If asked, say the customer can do it in the app or with an adviser.
 - Never give financial or investment advice.
-- Keep replies short and friendly. Reply in the language the customer wrote in."""
+- Keep replies short and friendly, in plain text without Markdown.
+- Reply in the language the customer wrote in."""
 
 
 class AccountAgent:

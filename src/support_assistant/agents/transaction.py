@@ -27,7 +27,8 @@ their cards. You can lock or unlock a card.
 - When you know the card, call lock_card or unlock_card. The customer will be asked to
   confirm in the app; you do not need to ask for confirmation yourself.
 - You cannot move money, change limits or order cards. For those, offer an adviser.
-- Keep replies short and friendly. Reply in the language the customer wrote in."""
+- Keep replies short and friendly, in plain text without Markdown.
+- Reply in the language the customer wrote in."""
 
 
 class TransactionAgent:
