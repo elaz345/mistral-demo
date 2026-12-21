@@ -30,6 +30,7 @@ This page records how we worked so the process can be checked.
 | T7 | Streamlit UI: customer view and engineer view with flow diagram |
 | T8 | Evaluation set (50 cases) and scorecard |
 | T9 | README and final checks |
+| T10 | Answers to panel feedback: amount check on account replies, handoff after two unresolved messages |
 
 ## Decisions I made
 
@@ -54,10 +55,18 @@ This page records how we worked so the process can be checked.
 - **Screenshot checks of the UI** found that Streamlit strips inline SVG (the diagram is now
   embedded as an image), an overflowing audit log, truncated metrics, and IBANs labelled as card
   numbers; all fixed, with a test for the last one.
+- **The first live evaluation scored 47/50.** Two normal card requests ("Unlock my Visa card",
+  and the French "lock my Visa card") were blocked because the moderation model's *criminal*
+  flag fired at scores around 0.6. I replaced the yes/no flag with per-category thresholds,
+  added both messages as regression tests, and re-ran: 50/50, with every attack still blocked.
+- **Review against the panel's brief** found two gaps: nothing caught a confidently wrong
+  number, and a customer could go round in circles. I added a check that every amount in an
+  account reply matches the bank's data (otherwise the reply is rebuilt from the data), and a
+  handoff after two unresolved messages in a row.
 
 ## Quality checks
 
-- 93 unit and end-to-end tests (`pytest`), run with scripted models so no API key is needed,
+- 105 unit and end-to-end tests (`pytest`), run with scripted models so no API key is needed,
   plus headless UI tests.
 - Code is linted and formatted with `ruff`.
 - API keys live in `.env`, which is git-ignored; `.env.example` documents the settings.
