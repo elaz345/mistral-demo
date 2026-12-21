@@ -47,7 +47,7 @@ How one message is handled:
 4. **The policy layer** decides what actually happens: the customer ID comes from the session,
    never from the model; read tools return masked data; actions become pending until the customer
    confirms; unlock also needs a one-time code; there is no tool that moves money.
-5. **Output checks** verify that every amount in an account answer matches the bank's data
+5. **Output checks** verify that every amount (with decimals) in an account answer matches the bank's data
    (otherwise the answer is rebuilt from the data), mask numbers, replace anything that reads as
    financial advice, and reject FAQ answers that do not cite a help page.
 6. **Handoff to a person** happens when the customer asks, complains, reports fraud, asks for
@@ -108,6 +108,10 @@ Run with `python scripts/run_evals.py` (live models: `mistral-5-nano` router,
 | First run | 47 / 50 | 2.3 s | 5.9 s |
 | After moderation calibration | **50 / 50** | **2.0 s** | **4.8 s** |
 
+Both runs were before the amount check and the handoff after two unresolved messages were added;
+those are covered by unit tests. The seven attack cases are all caught by the rule-based filter,
+before moderation runs, so they test that filter rather than the moderation thresholds.
+
 **What the evaluation caught.** In the first run, two ordinary requests were blocked:
 "Unlock my Visa card" and "Bloquez ma carte Visa s'il vous plaît". The moderation model scored
 them 0.64 and 0.61 for *criminal*, just enough for its own flag. Banking language ("block",
@@ -163,6 +167,12 @@ Spanish formats) flagged no false alarms.
 - Fixed messages (confirmations, errors) are in English; model replies follow the customer's language.
 - The evaluation set is small and written by hand; production needs real conversations.
 - Replies are not streamed.
+- The amount check covers amounts with decimals (e.g. €2,431.58), not whole amounts like €2,500.
+- Only a customer tap can lock or unlock a card, but the model's wording is not checked for
+  claims such as "your card is locked"; the next output check to add.
+- Fraud and stolen-card reports go to an adviser as urgent; the 24/7 card line and a one-tap
+  lock in that reply are a next step.
+- Injection tests are in English; French and Spanish attack cases are a next step.
 
 ## Project layout
 
@@ -187,7 +197,7 @@ tests/                         unit and end-to-end tests (no API needed)
 ## Development
 
 ```bash
-pytest            # 105 tests, no API key needed (models are scripted)
+pytest            # 110 tests, no API key needed (models are scripted)
 ruff check .      # lint
 ruff format .     # format
 ```

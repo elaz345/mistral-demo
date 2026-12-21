@@ -10,7 +10,7 @@ This page records how we worked so the process can be checked.
    must prove (it works, it is safe, it is production-minded, and every line can be explained).
 2. **Design before code.** We discussed scope, architecture and UX, and reviewed static
    UI mock-ups before any code was written.
-3. **Small tasks.** The build was split into ten tasks (T0–T9), each small enough to review.
+3. **Small tasks.** The build was split into twelve tasks (T0–T11), each small enough to review.
 4. **Human review gate.** For each task the assistant built the code and ran the tests and
    linter; I reviewed the summary and approved it before anything was committed.
 5. **Traceable commits.** One commit per task (plus small fixes), each marked
@@ -30,7 +30,8 @@ This page records how we worked so the process can be checked.
 | T7 | Streamlit UI: customer view and engineer view with flow diagram |
 | T8 | Evaluation set (50 cases) and scorecard |
 | T9 | README and final checks |
-| T10 | Answers to panel feedback: amount check on account replies, handoff after two unresolved messages |
+| T10 | Gaps found against the interviewer's guidance: amount check on account replies, handoff after two unresolved messages |
+| T11 | Fixes from an independent review: no crash on a disallowed tool, a locked demo card for the unlock journey, accurate docs |
 
 ## Decisions I made
 
@@ -59,14 +60,18 @@ This page records how we worked so the process can be checked.
   and the French "lock my Visa card") were blocked because the moderation model's *criminal*
   flag fired at scores around 0.6. I replaced the yes/no flag with per-category thresholds,
   added both messages as regression tests, and re-ran: 50/50, with every attack still blocked.
-- **Review against the panel's brief** found two gaps: nothing caught a confidently wrong
+- **Review against the interviewer's guidance** found two gaps: nothing caught a confidently wrong
   number, and a customer could go round in circles. I added a check that every amount in an
   account reply matches the bank's data (otherwise the reply is rebuilt from the data), and a
   handoff after two unresolved messages in a row.
+- **An independent review** (a separate AI agent that had not seen the build, reading the repo
+  against the interview brief) found, among others, that a disallowed tool call could crash the
+  account agent, that the unlock demo had no locked card to start from, and that some docs were
+  out of date. I fixed those three and listed the rest under Limitations in the README.
 
 ## Quality checks
 
-- 105 unit and end-to-end tests (`pytest`), run with scripted models so no API key is needed,
+- 110 unit and end-to-end tests (`pytest`), run with scripted models so no API key is needed,
   plus headless UI tests.
 - Code is linted and formatted with `ruff`.
 - API keys live in `.env`, which is git-ignored; `.env.example` documents the settings.
