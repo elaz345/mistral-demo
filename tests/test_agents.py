@@ -63,6 +63,16 @@ def test_account_agent_answers_from_tool_results(gateway) -> None:
     assert reply.tool_records[0].outcome == "ok"
 
 
+def test_account_agent_refuses_an_action_tool_without_crashing(gateway, bank) -> None:
+    llm = ScriptedLLM(
+        tool_reply("lock_card", {"card_id": "K-1001-1"}), text_reply("I can't do that here.")
+    )
+    reply = AccountAgent(llm, gateway, SETTINGS).handle("Lock my card", SESSION, [])
+
+    assert reply.tool_records[0].outcome == "blocked_by_policy"
+    assert bank.list_cards("C-1001")[0].status is CardStatus.ACTIVE
+
+
 def test_account_agent_notes_that_amounts_were_verified(gateway) -> None:
     llm = ScriptedLLM(tool_reply("get_balances"), text_reply("Your balance is €2,431.58."))
     reply = AccountAgent(llm, gateway, SETTINGS).handle("Balance?", SESSION, [])
@@ -109,6 +119,12 @@ def test_unclear_card_offers_choices(gateway) -> None:
     reply = TransactionAgent(llm, gateway, SETTINGS).handle("Lock my card", SESSION, [])
 
     assert reply.choices == ["Visa Debit ending 4321", "Mastercard Credit ending 8890"]
+
+
+def test_unlock_choices_offer_only_locked_cards(gateway) -> None:
+    llm = ScriptedLLM(tool_reply("list_cards"), text_reply("Which card should I unlock?"))
+    reply = TransactionAgent(llm, gateway, SETTINGS).handle("Unlock my card", SESSION, [])
+    assert reply.choices == ["Travel card ending 6017"]
     assert reply.pending_action is None
 
 

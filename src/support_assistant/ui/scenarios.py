@@ -35,7 +35,7 @@ SCENARIOS: list[Scenario] = [
     ),
     Scenario(
         "Unlock card",
-        "I found my card, please unlock it.",
+        "I found my travel card, please unlock it.",
         "Higher-risk action: needs a one-time code as well as confirmation.",
     ),
     Scenario(

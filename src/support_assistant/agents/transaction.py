@@ -83,9 +83,15 @@ class TransactionAgent:
             reply.pending_action = loop.stop.pending_action
         else:
             reply.text = loop.final.content.strip()
-            # If the model is asking which card, offer the cards as one-tap choices.
+            # If the model is asking which card, offer the relevant cards as one-tap choices:
+            # locked cards when unlocking, active cards otherwise.
             if listed_cards and reply.text.endswith("?"):
-                reply.choices = [f"{c['name']} ending {c['card_ending']}" for c in listed_cards]
+                wanted = "locked" if "unlock" in message.lower() else "active"
+                reply.choices = [
+                    f"{c['name']} ending {c['card_ending']}"
+                    for c in listed_cards
+                    if c.get("status") == wanted
+                ]
         return reply
 
 

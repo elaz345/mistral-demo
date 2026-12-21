@@ -166,6 +166,10 @@ class Assistant:
         except LLMError as error:
             trace.append(TraceStep(Node.ORCHESTRATOR, f"model error: {error}", StepStatus.ERROR))
             return self._finish(Turn(TECHNICAL_ERROR_REPLY, trace), check.text, started)
+        except Exception as error:  # last line of defence: never show a crash to a customer
+            detail = f"unexpected error: {type(error).__name__}"
+            trace.append(TraceStep(Node.ORCHESTRATOR, detail, StepStatus.ERROR))
+            return self._finish(Turn(TECHNICAL_ERROR_REPLY, trace), check.text, started)
 
         unresolved = (reply is None and not route.is_confident) or (
             reply is not None and not reply.resolved

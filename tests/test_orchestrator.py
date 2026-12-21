@@ -170,6 +170,24 @@ def test_model_outage_gives_a_polite_error(bank) -> None:
     assert any(step.status is StepStatus.ERROR for step in turn.trace)
 
 
+def test_unexpected_error_gives_a_polite_reply_not_a_crash(bank) -> None:
+    def broken(_messages):
+        raise KeyError("something unexpected")
+
+    turn = assistant(bank, broken).send("What's my balance?")
+    assert "trouble" in turn.reply
+    assert "unexpected error: KeyError" in " ".join(step.detail for step in turn.trace)
+
+
+def test_unlock_scenario_reaches_the_one_time_code_from_a_fresh_start(bank) -> None:
+    bot = assistant(bank, route("transaction"), tool_reply("unlock_card", {"card_id": "K-1001-3"}))
+    turn = bot.send("I found my travel card, please unlock it.")
+    assert turn.pending_action is not None
+
+    turn = bot.confirm(turn.pending_action.action_id)
+    assert turn.awaiting_code
+
+
 def test_two_unresolved_messages_in_a_row_go_to_an_adviser(bank) -> None:
     summary = json_reply({"summary": "Customer could not get help twice.", "category": "other"})
     bot = assistant(bank, route("account", confidence=0.2), route("faq", confidence=0.3), summary)

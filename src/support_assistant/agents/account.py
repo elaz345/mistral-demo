@@ -16,7 +16,7 @@ from support_assistant.agents.base import (
 from support_assistant.config import Settings
 from support_assistant.guardrails import find_unverified_amounts
 from support_assistant.llm import LLMClient, Message, ToolCallRequest
-from support_assistant.policy import ToolGateway
+from support_assistant.policy import PolicyViolationError, ToolGateway
 from support_assistant.session import CustomerSession
 from support_assistant.tools import ACCOUNT_AGENT_TOOLS, mistral_tools
 
@@ -47,13 +47,20 @@ class AccountAgent:
 
         def handle_tool(call: ToolCallRequest) -> dict[str, Any] | StopWith:
             started = time.perf_counter()
-            result = self.gateway.run_read(call.name, call.arguments)
-            results.append(result)
+            try:
+                result = self.gateway.run_read(call.name, call.arguments)
+            except PolicyViolationError:
+                # e.g. the model asked for an action or a tool that does not exist
+                result = {"error": "not_allowed"}
+                outcome = "blocked_by_policy"
+            else:
+                results.append(result)
+                outcome = result.get("error", "ok")
             records.append(
                 ToolRecord(
                     name=call.name,
                     arguments=call.arguments,
-                    outcome=result.get("error", "ok"),
+                    outcome=outcome,
                     latency_ms=elapsed_ms(started),
                     reached_bank=True,
                 )

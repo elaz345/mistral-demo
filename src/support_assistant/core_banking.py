@@ -226,6 +226,8 @@ def build_demo_bank(latency_seconds: float = 0.0) -> CoreBankingSystem:
     )
     bank.add_card(Card("K-1001-1", "C-1001", "Visa Debit", "4321"))
     bank.add_card(Card("K-1001-2", "C-1001", "Mastercard Credit", "8890"))
+    # Starts locked, so the unlock journey (confirmation plus one-time code) can be shown first.
+    bank.add_card(Card("K-1001-3", "C-1001", "Travel card", "6017", CardStatus.LOCKED))
 
     # A second customer, used to prove one customer can never see or act on another's data.
     bank.add_customer(Customer("C-2002", "John Smith"))
