@@ -12,9 +12,24 @@ This page records how we worked so the process can be checked.
    UI mock-ups before any code was written.
 3. **Small tasks.** The build was split into ten tasks (T0–T9), each small enough to review.
 4. **Human review gate.** For each task the assistant built the code and ran the tests and
-   linter; I reviewed the summary and the diff and approved it before anything was committed.
-5. **Traceable commits.** One commit per task, each marked
+   linter; I reviewed the summary and approved it before anything was committed.
+5. **Traceable commits.** One commit per task (plus small fixes), each marked
    `Co-Authored-By: Claude` so the AI contribution is visible in the history.
+
+## Tasks
+
+| Task | Scope |
+| --- | --- |
+| T0 | Project structure, conventions, secrets kept out of git |
+| T1 | Simulated core banking system (idempotent writes, audit log, outage switch) |
+| T2 | Tool gateway: session identity, risk tiers, confirmations, one-time codes |
+| T3 | Mistral client wrapper: fallback, timing, cost, connection check |
+| T4 | Input and output guardrails |
+| T5 | Help pages and grounded FAQ agent |
+| T6 | Router, specialist agents, traced orchestrator, terminal chat |
+| T7 | Streamlit UI: customer view and engineer view with flow diagram |
+| T8 | Evaluation set (50 cases) and scorecard |
+| T9 | README, demo script, final checks |
 
 ## Decisions I made
 
@@ -26,11 +41,25 @@ This page records how we worked so the process can be checked.
 | UI | Customer view plus engineer view with a live flow diagram | Shows user experience and architecture in one demo |
 | Branding | Neutral design, green accent, "Powered by Mistral" as text; no client logos | Professional and cannot be mistaken for a real bank app |
 | Theme | Light mode, fixed | Reads better over screen share |
-| Language | English UI; French understood and answered | Multilingual support matters for a French bank |
+| Language | English UI; French understood and answered, with an English version for engineers | Multilingual support matters for a French bank |
+| Delivery | GitHub repository, one reviewed commit per task | Reviewable history |
+
+## Problems found and fixed during the build
+
+- **Mistral 5 Nano rejected `reasoning_effort="none"`.** The fallback model kept things working;
+  I then made fallbacks record their reason, which showed the exact error, and set the router
+  to `"low"`.
+- **The linter flagged a fragile pattern** (a function defined inside a loop) in the help-page
+  loader; it was restructured.
+- **Screenshot checks of the UI** found that Streamlit strips inline SVG (the diagram is now
+  embedded as an image), an overflowing audit log, truncated metrics, and IBANs labelled as card
+  numbers; all fixed, with a test for the last one.
 
 ## Quality checks
 
-- Every module with logic has unit tests (`pytest`).
+- 93 unit and end-to-end tests (`pytest`), run with scripted models so no API key is needed,
+  plus headless UI tests.
 - Code is linted and formatted with `ruff`.
 - API keys live in `.env`, which is git-ignored; `.env.example` documents the settings.
-- *TBD:* evaluation scorecard results (task T8).
+- Live checks against the Mistral API: `scripts/check_connection.py` and the evaluation
+  scorecard (`scripts/run_evals.py`).
