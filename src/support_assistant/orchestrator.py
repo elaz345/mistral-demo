@@ -94,6 +94,9 @@ class Turn:
         return sum(known) if known else None
 
 
+# After this many messages in a row that the assistant could not resolve, a person takes over.
+MAX_UNRESOLVED_TURNS = 2
+
 CLARIFY_REPLY = (
     "I want to make sure I help with the right thing. "
     "Could you tell me a bit more about what you need?"
@@ -133,6 +136,7 @@ class Assistant:
         }
         self.history: list[Message] = []
         self.handoff_queue: list[HandoffTicket] = []
+        self._unresolved_streak = 0
 
     # Customer messages --------------------------------------------------------------
 
@@ -163,12 +167,35 @@ class Assistant:
             trace.append(TraceStep(Node.ORCHESTRATOR, f"model error: {error}", StepStatus.ERROR))
             return self._finish(Turn(TECHNICAL_ERROR_REPLY, trace), check.text, started)
 
+        unresolved = (reply is None and not route.is_confident) or (
+            reply is not None and not reply.resolved
+        )
+        self._unresolved_streak = self._unresolved_streak + 1 if unresolved else 0
+        calls = _calls(route)
+        if reply is not None:
+            trace.extend(_agent_steps(reply))
+            calls += reply.llm_calls
+
+        if self._unresolved_streak >= MAX_UNRESOLVED_TURNS:
+            # The assistant has not been able to help twice in a row: a person takes over,
+            # with a summary of the conversation so far.
+            self._unresolved_streak = 0
+            trace.append(
+                TraceStep(
+                    Node.ORCHESTRATOR,
+                    f"{MAX_UNRESOLVED_TURNS} unresolved messages in a row: passing to an adviser",
+                    StepStatus.WARNING,
+                )
+            )
+            reply = self.handoff_agent.handle(check.text, self.session, self.history)
+            trace.extend(_agent_steps(reply))
+            calls += reply.llm_calls
+
         if reply is None:  # handled without an agent (clarify or off topic)
             text = CLARIFY_REPLY if not route.is_confident else OFF_TOPIC_REPLY
-            turn = Turn(text, trace, language=route.language, llm_calls=_calls(route))
+            turn = Turn(text, trace, language=route.language, llm_calls=calls)
             return self._finish(turn, check.text, started)
 
-        trace.extend(_agent_steps(reply))
         output = check_output(reply.text, sources_required=reply.sources_required,
                               sources=reply.sources)  # fmt: skip
         if reply.handoff:
@@ -182,7 +209,7 @@ class Assistant:
             choices=reply.choices,
             pending_action=reply.pending_action,
             handoff=reply.handoff,
-            llm_calls=_calls(route) + reply.llm_calls,
+            llm_calls=calls,
         )
         return self._finish(turn, check.text, started, output.notes)
 

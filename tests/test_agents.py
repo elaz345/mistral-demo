@@ -63,6 +63,21 @@ def test_account_agent_answers_from_tool_results(gateway) -> None:
     assert reply.tool_records[0].outcome == "ok"
 
 
+def test_account_agent_notes_that_amounts_were_verified(gateway) -> None:
+    llm = ScriptedLLM(tool_reply("get_balances"), text_reply("Your balance is €2,431.58."))
+    reply = AccountAgent(llm, gateway, SETTINGS).handle("Balance?", SESSION, [])
+    assert "all amounts match" in reply.notes[0]
+
+
+def test_wrong_amount_is_replaced_by_an_answer_built_from_the_data(gateway) -> None:
+    llm = ScriptedLLM(tool_reply("get_balances"), text_reply("Your balance is €2,341.85."))
+    reply = AccountAgent(llm, gateway, SETTINGS).handle("Balance?", SESSION, [])
+
+    assert "2,341.85" not in reply.text
+    assert "Current account ending 4410: 2,431.58 EUR" in reply.text
+    assert "2,341.85 not in the bank's data" in reply.notes[0]
+
+
 def test_account_agent_reports_outage_to_the_model(gateway, bank) -> None:
     bank.outage = True
     llm = ScriptedLLM(tool_reply("get_balances"), text_reply("Our systems are slow right now."))

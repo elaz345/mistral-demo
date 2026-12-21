@@ -168,3 +168,31 @@ def test_model_outage_gives_a_polite_error(bank) -> None:
     turn = assistant(bank, fail).send("What's my balance?")
     assert "trouble" in turn.reply
     assert any(step.status is StepStatus.ERROR for step in turn.trace)
+
+
+def test_two_unresolved_messages_in_a_row_go_to_an_adviser(bank) -> None:
+    summary = json_reply({"summary": "Customer could not get help twice.", "category": "other"})
+    bot = assistant(bank, route("account", confidence=0.2), route("faq", confidence=0.3), summary)
+
+    first = bot.send("hmm")
+    assert first.handoff is None
+
+    second = bot.send("the thing from before")
+    assert second.handoff is not None
+    assert "unresolved messages in a row" in " ".join(s.detail for s in second.trace)
+    assert bot.handoff_queue == [second.handoff]
+
+
+def test_a_resolved_message_resets_the_count(bank) -> None:
+    bot = assistant(
+        bank,
+        route("account", confidence=0.2),
+        route("account"),
+        tool_reply("get_balances"),
+        text_reply("You have €2,431.58."),
+        route("account", confidence=0.2),
+    )
+    bot.send("hmm")
+    bot.send("What's my balance?")
+    third = bot.send("hmm again")
+    assert third.handoff is None

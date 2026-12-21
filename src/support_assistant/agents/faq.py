@@ -47,7 +47,9 @@ class FAQAgent:
             f"search ({self.knowledge.mode}): " + ", ".join(h.passage.passage_id for h in hits)
         ]
         if not hits:
-            return AgentReply(self.name, NO_SOURCE_REPLACEMENT, sources_required=True, notes=notes)
+            return AgentReply(
+                self.name, NO_SOURCE_REPLACEMENT, sources_required=True, notes=notes, resolved=False
+            )
 
         result = self.llm.chat(
             [
@@ -64,6 +66,7 @@ class FAQAgent:
             self.name,
             NO_SOURCE_REPLACEMENT,
             sources_required=True,
+            resolved=False,  # until a grounded answer is confirmed below
             llm_calls=[result.stats],
             notes=notes,
         )
@@ -81,6 +84,7 @@ class FAQAgent:
         if parsed.get("answerable") and parsed.get("answer") and used:
             reply.text = parsed["answer"].strip()
             reply.sources = [passage.label for passage in used]
+            reply.resolved = True
         else:
             reply.notes.append("not answerable from the help pages")
         return reply

@@ -48,6 +48,7 @@ class AgentReply:
     choices: list[str] = field(default_factory=list)  # quick replies, e.g. card names
     handoff: HandoffTicket | None = None
     notes: list[str] = field(default_factory=list)  # shown in the engineer view
+    resolved: bool = True  # False if the agent could not help (counts towards a handoff)
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,7 @@ class LoopResult:
     final: ChatResult | None
     stop: StopWith | None
     llm_calls: list[CallStats]
+    exhausted: bool = False  # the model was still calling tools when the round limit was hit
 
 
 def run_tool_loop(
@@ -110,7 +112,7 @@ def run_tool_loop(
                     "content": json.dumps(outcome),
                 }
             )
-    return LoopResult(None, StopWith(_TOO_MANY_STEPS), calls)
+    return LoopResult(None, StopWith(_TOO_MANY_STEPS), calls, exhausted=True)
 
 
 _TOO_MANY_STEPS = "Sorry, I couldn't finish that. Would you like me to connect you with an adviser?"

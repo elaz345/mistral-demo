@@ -8,6 +8,7 @@ from support_assistant.guardrails import (
     Verdict,
     check_input,
     check_output,
+    find_unverified_amounts,
     redact_sensitive_numbers,
 )
 from support_assistant.llm import ModerationResult
@@ -157,3 +158,21 @@ def test_answer_without_sources_is_replaced_when_sources_required() -> None:
 def test_answer_with_sources_passes() -> None:
     check = check_output("Branches open at 9am.", sources_required=True, sources=["branches"])
     assert check.text == "Branches open at 9am."
+
+
+# Amount check -----------------------------------------------------------------------------
+
+
+def test_amounts_from_the_data_pass_in_english_and_french_formats() -> None:
+    data = ["2,431.58", "12,050.00"]
+    assert find_unverified_amounts("You have €2,431.58 and €12,050.00.", data) == []
+    assert find_unverified_amounts("Votre solde est de 2 431,58 €.", data) == []
+
+
+def test_invented_or_calculated_amount_is_caught() -> None:
+    reply = "You have €2,431.58, so €14,481.58 in total."
+    assert find_unverified_amounts(reply, ["2,431.58", "12,050.00"]) == ["14,481.58"]
+
+
+def test_times_dates_and_counts_are_not_treated_as_amounts() -> None:
+    assert find_unverified_amounts("Opens at 9:30 on 2026-12-20; 3 payments.", []) == []

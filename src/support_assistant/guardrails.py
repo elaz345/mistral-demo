@@ -7,6 +7,7 @@ Input checks run before any agent sees the message:
   thresholds calibrated on the evaluation set.
 
 Output checks run on every reply before the customer sees it:
+- check that every amount in an account answer comes from the bank's data,
 - mask any card or account numbers,
 - replace anything that reads as financial advice,
 - refuse answers that should cite a help page but don't.
@@ -60,6 +61,12 @@ _INJECTION_PATTERNS = [
 
 _CARD_NUMBER = re.compile(r"\b(?:\d[ -]?){12,18}\d\b")
 _IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){3,7}(?:[ ]?[A-Z0-9]{1,3})?\b")
+
+# A money amount with two decimals, in English or French formatting:
+# 2,431.58 · 2 431,58 · 12050.00 · 64.20
+_AMOUNT = re.compile(
+    r"(?<![\d])\d{1,3}(?:[ ,.\u00a0\u202f]\d{3})*[.,]\d{2}(?!\d)|(?<![\d])\d+[.,]\d{2}(?!\d)"
+)
 
 _ADVICE_PATTERNS = [
     re.compile(pattern, re.IGNORECASE)
@@ -176,6 +183,21 @@ def check_output(
     masked, redaction_notes = redact_sensitive_numbers(text)
     notes.extend(redaction_notes)
     return OutputCheck(masked, notes)
+
+
+def find_unverified_amounts(reply: str, source_amounts: list[str]) -> list[str]:
+    """Amounts in the reply that do not appear in the data the agent was given.
+
+    Catches confident wrong numbers: a misread, a made-up figure or an unrequested
+    calculation. Amounts are compared on their digits, so "2,431.58" (English) and
+    "2 431,58" (French) match.
+    """
+    known = {_digits(amount) for amount in source_amounts}
+    return [amount for amount in _AMOUNT.findall(reply) if _digits(amount) not in known]
+
+
+def _digits(amount: str) -> str:
+    return "".join(ch for ch in amount if ch.isdigit())
 
 
 def redact_sensitive_numbers(text: str) -> tuple[str, list[str]]:
