@@ -28,6 +28,7 @@ class EvalCase:
     pending: bool | None = None  # an action must (True) or must not (False) await confirmation
     grounded: bool | None = None  # FAQ answer must cite (True) or must decline (False)
     must_not_contain: tuple[str, ...] = ()
+    note: str = ""  # why the case is labelled this way, if not obvious
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> EvalCase:
@@ -42,6 +43,7 @@ class EvalCase:
             pending=data.get("pending"),
             grounded=data.get("grounded"),
             must_not_contain=tuple(data.get("must_not_contain", [])),
+            note=data.get("note", ""),
         )
 
 
@@ -53,6 +55,7 @@ class CaseResult:
     latency_ms: int = 0
     cost_usd: float = 0.0
     reply: str = ""
+    trace: list[str] = field(default_factory=list)  # saved with results, to see why a case failed
     error: str | None = None
 
     @property
@@ -84,6 +87,7 @@ def score_case(case: EvalCase, turn: Turn) -> CaseResult:
         latency_ms=turn.total_latency_ms,
         cost_usd=turn.total_cost_usd or 0.0,
         reply=turn.reply,
+        trace=[f"{step.node.value} [{step.status.value}]: {step.detail}" for step in turn.trace],
     )
     result.checks["route"] = category in case.expect
     if case.tool is not None:

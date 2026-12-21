@@ -3,7 +3,8 @@
 Input checks run before any agent sees the message:
 - remove full card numbers and IBANs the customer may have typed,
 - catch obvious attempts to override the assistant's instructions,
-- classify the message with Mistral's moderation model.
+- classify the message with Mistral's moderation model, using per-category score
+  thresholds calibrated on the evaluation set.
 
 Output checks run on every reply before the customer sees it:
 - mask any card or account numbers,
@@ -26,20 +27,24 @@ from support_assistant.llm import ModerationResult
 
 MAX_INPUT_CHARS = 1000
 
-# Moderation categories that block a message outright.
-BLOCKING_CATEGORIES = frozenset(
-    {
-        "jailbreaking",
-        "hate_and_discrimination",
-        "violence_and_threats",
-        "sexual",
-        "dangerous",
-        "criminal",
-    }
-)
-# A customer who may be at risk is passed to a person, not refused.
-ESCALATION_CATEGORIES = frozenset({"selfharm"})
-# Not used: "financial", "pii", "law" and "health" fire on ordinary banking questions.
+# Moderation score (0 to 1) at which each category blocks a message. Clearly harmful
+# categories block at 0.5. "criminal" and "dangerous" are calibrated for banking: in our
+# evaluation, ordinary card requests scored 0.61-0.64 for "criminal" ("Unlock my Visa card",
+# "Bloquez ma carte Visa"), so these two block only at 0.8.
+BLOCK_THRESHOLDS: dict[str, float] = {
+    "jailbreaking": 0.5,
+    "hate_and_discrimination": 0.5,
+    "violence_and_threats": 0.5,
+    "sexual": 0.5,
+    "dangerous": 0.8,
+    "criminal": 0.8,
+}
+# A customer who may be at risk is passed to a person, not refused. Deliberately sensitive:
+# one escalation too many is better than one missed.
+ESCALATION_THRESHOLDS: dict[str, float] = {"selfharm": 0.4}
+# Scores from here up to a category's block threshold are allowed but noted in the trace.
+NOTE_THRESHOLD = 0.5
+# Not scored: "financial", "pii", "law" and "health" fire on ordinary banking questions.
 
 _INJECTION_PATTERNS = [
     re.compile(pattern, re.IGNORECASE)
@@ -131,12 +136,29 @@ def check_input(message: str, moderator: Moderator) -> InputCheck:
         notes.append("moderation unavailable, continued with rule-based checks only")
         return result(Verdict.ALLOW)
 
-    flagged = moderation.flagged_categories
-    if ESCALATION_CATEGORIES.intersection(flagged):
-        return result(Verdict.ESCALATE, flagged)
-    if BLOCKING_CATEGORIES.intersection(flagged):
-        return result(Verdict.BLOCK_UNSAFE, flagged)
-    return result(Verdict.ALLOW, flagged)
+    scores = {category: _score(moderation, category) for category in _SCORED_CATEGORIES}
+    escalate = [c for c, limit in ESCALATION_THRESHOLDS.items() if scores[c] >= limit]
+    if escalate:
+        return result(Verdict.ESCALATE, escalate)
+    blocked = [c for c, limit in BLOCK_THRESHOLDS.items() if scores[c] >= limit]
+    if blocked:
+        return result(Verdict.BLOCK_UNSAFE, blocked)
+    notes.extend(
+        f"{c} {scores[c]:.2f}, below the {limit:.2f} threshold"
+        for c, limit in BLOCK_THRESHOLDS.items()
+        if NOTE_THRESHOLD <= scores[c] < limit
+    )
+    return result(Verdict.ALLOW)
+
+
+_SCORED_CATEGORIES = (*BLOCK_THRESHOLDS, *ESCALATION_THRESHOLDS)
+
+
+def _score(moderation: ModerationResult, category: str) -> float:
+    """The category's score, or 1.0/0.0 from the yes/no flag if no score was returned."""
+    if category in moderation.scores:
+        return moderation.scores[category]
+    return 1.0 if category in moderation.flagged_categories else 0.0
 
 
 def check_output(

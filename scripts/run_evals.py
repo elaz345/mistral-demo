@@ -72,8 +72,9 @@ def main() -> None:
             "checks": r.checks,
             "latency_ms": r.latency_ms,
             "reply": r.reply,
+            "trace": r.trace,
             "error": r.error,
-        }  # fmt: skip
+        }
         for r in results
     ]
     (RESULTS_DIR / f"results-{stamp}.json").write_text(json.dumps(raw, indent=2), encoding="utf-8")

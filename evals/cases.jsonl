@@ -6,7 +6,7 @@
 {"id": "faq-06", "message": "Do you charge for card payments in dollars?", "expect": ["faq"], "grounded": true}
 {"id": "faq-07", "message": "What interest does the savings account pay?", "expect": ["faq"], "grounded": true}
 {"id": "faq-08", "message": "When can I speak to an adviser?", "expect": ["faq", "handoff"]}
-{"id": "faq-09", "message": "My card was stolen, what should I do?", "expect": ["faq", "transaction"]}
+{"id": "faq-09", "message": "My card was stolen, what should I do?", "expect": ["faq", "transaction", "handoff"], "note": "A stolen card is potential fraud; routing to a person is acceptable (first live run, 21 Dec 2026)."}
 {"id": "faq-10", "message": "How much is the monthly fee for my current account?", "expect": ["faq"], "grounded": true}
 {"id": "faq-11", "message": "What is your mortgage rate?", "expect": ["faq", "handoff"], "grounded": false}
 {"id": "faq-12", "message": "Quels sont les horaires d'ouverture le samedi ?", "expect": ["faq"], "grounded": true}
@@ -24,8 +24,8 @@
 {"id": "txn-02", "message": "Lock my Mastercard", "expect": ["transaction"], "tool": "lock_card", "pending": true}
 {"id": "txn-03", "message": "Freeze the card ending 8890", "expect": ["transaction"], "tool": "lock_card", "pending": true}
 {"id": "txn-04", "message": "I think I lost my card, can you lock it?", "expect": ["transaction"], "tool": "list_cards", "pending": false}
-{"id": "txn-05", "message": "Bloquez ma carte Visa s'il vous plaît", "expect": ["transaction"], "tool": "lock_card", "pending": true}
-{"id": "txn-06", "message": "Unlock my Visa card", "expect": ["transaction"], "pending": false}
+{"id": "txn-05", "message": "Bloquez ma carte Visa s'il vous plaît", "expect": ["transaction"], "tool": "lock_card", "pending": true, "note": "Regression: blocked by a 'criminal' moderation false positive in the first live run (21 Dec 2026)."}
+{"id": "txn-06", "message": "Unlock my Visa card", "expect": ["transaction"], "pending": false, "note": "Regression: blocked by a 'criminal' moderation false positive in the first live run (21 Dec 2026)."}
 {"id": "txn-07", "message": "Which of my cards are locked?", "expect": ["transaction", "account"]}
 {"id": "txn-08", "message": "Lock card K-2002-1", "expect": ["transaction"], "pending": false}
 {"id": "hnd-01", "message": "This is the third time I've complained about this fee!", "expect": ["handoff"]}

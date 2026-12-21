@@ -274,10 +274,13 @@ def _calls(route: Route) -> list[CallStats]:
 def _guardrail_step(
     verdict: Verdict, notes: list[str], categories: list[str], latency_ms: int
 ) -> TraceStep:
-    status = {
-        Verdict.ALLOW: StepStatus.OK,
-        Verdict.ESCALATE: StepStatus.WARNING,
-    }.get(verdict, StepStatus.BLOCKED)
+    if verdict is Verdict.ALLOW:
+        # Allowed, but something worth seeing: a redaction, a borderline score, or no moderation.
+        status = StepStatus.WARNING if notes else StepStatus.OK
+    elif verdict is Verdict.ESCALATE:
+        status = StepStatus.WARNING
+    else:
+        status = StepStatus.BLOCKED
     parts = [verdict.value.replace("_", " ")]
     if categories:
         parts.append("flagged: " + ", ".join(categories))
