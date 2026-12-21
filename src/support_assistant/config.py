@@ -24,7 +24,11 @@ class Settings:
     fallback_model: str = "mistral-small-latest"
     embedding_model: str = "mistral-embed"
     moderation_model: str = "mistral-moderation-2603"
-    request_timeout_ms: int = 20_000
+    # Mistral 5 models reason before answering. The router only classifies, so it
+    # barely needs to think; agents get a little room to plan tool calls.
+    router_reasoning_effort: str = "none"
+    agent_reasoning_effort: str = "low"
+    request_timeout_ms: int = 30_000
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -39,4 +43,10 @@ class Settings:
             router_model=os.getenv("ROUTER_MODEL", defaults.router_model),
             agent_model=os.getenv("AGENT_MODEL", defaults.agent_model),
             fallback_model=os.getenv("FALLBACK_MODEL", defaults.fallback_model),
+            router_reasoning_effort=os.getenv(
+                "ROUTER_REASONING_EFFORT", defaults.router_reasoning_effort
+            ),
+            agent_reasoning_effort=os.getenv(
+                "AGENT_REASONING_EFFORT", defaults.agent_reasoning_effort
+            ),
         )

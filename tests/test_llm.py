@@ -31,9 +31,11 @@ class FakeChat:
     def __init__(self, *results) -> None:
         self.results = list(results)
         self.models: list[str] = []
+        self.requests: list[dict] = []
 
-    def complete(self, model, **_request):
+    def complete(self, model, **request):
         self.models.append(model)
+        self.requests.append(request)
         result = self.results.pop(0)
         if isinstance(result, Exception):
             raise result
@@ -78,6 +80,23 @@ def test_falls_back_when_primary_model_is_unavailable() -> None:
     assert chat.models == ["mistral-5-flash", "mistral-small-latest"]
     assert result.stats.used_fallback
     assert result.content == "from fallback"
+
+
+def test_fallback_records_the_reason_and_drops_reasoning_settings() -> None:
+    chat = FakeChat(sdk_error(400, "Invalid model: temperature not supported"), chat_response())
+    result = llm_with(chat).chat([], model="mistral-5-nano", purpose="t", reasoning_effort="none")
+
+    assert result.stats.fallback_reason.startswith("400:")
+    assert chat.requests[0]["reasoning_effort"] == "none"
+    assert "reasoning_effort" not in chat.requests[1]
+
+
+def test_reasoning_text_is_not_shown_to_the_customer() -> None:
+    thinking = SimpleNamespace(type="thinking", thinking=[SimpleNamespace(text="plan...")])
+    answer = SimpleNamespace(type="text", text="Hi! How can I help?")
+    llm = llm_with(FakeChat(chat_response(content=[thinking, answer])))
+
+    assert llm.chat([], model="mistral-5-nano", purpose="t").content == "Hi! How can I help?"
 
 
 def test_falls_back_when_model_name_is_unknown() -> None:

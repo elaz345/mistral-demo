@@ -44,6 +44,7 @@ class CallStats:
     completion_tokens: int
     cost_usd: float | None
     used_fallback: bool = False
+    fallback_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -89,7 +90,8 @@ class LLMClient(Protocol):
         purpose: str,
         tools: list[dict[str, Any]] | None = None,
         json_schema: dict[str, Any] | None = None,
-        temperature: float = 0.2,
+        reasoning_effort: str | None = None,
+        temperature: float | None = None,
     ) -> ChatResult: ...
 
     def moderate(self, text: str) -> ModerationResult: ...
@@ -114,9 +116,17 @@ class MistralLLM:
         purpose: str,
         tools: list[dict[str, Any]] | None = None,
         json_schema: dict[str, Any] | None = None,
-        temperature: float = 0.2,
+        reasoning_effort: str | None = None,
+        temperature: float | None = None,
     ) -> ChatResult:
-        request: dict[str, Any] = {"messages": messages, "temperature": temperature}
+        """Call the model, falling back once to the fallback model if the call fails.
+
+        reasoning_effort controls how much a reasoning model thinks before answering
+        (Mistral 5 models think by default). Low effort keeps simple steps fast and cheap.
+        """
+        request: dict[str, Any] = {"messages": messages}
+        if temperature is not None:
+            request["temperature"] = temperature
         if tools:
             request["tools"] = tools
             request["tool_choice"] = "auto"
@@ -125,15 +135,20 @@ class MistralLLM:
                 "type": "json_schema",
                 "json_schema": {"name": purpose, "schema": json_schema, "strict": True},
             }
+        primary_request = dict(request)
+        if reasoning_effort:
+            primary_request["reasoning_effort"] = reasoning_effort
 
         try:
-            return self._chat_once(request, model, purpose, used_fallback=False)
+            return self._chat_once(primary_request, model, purpose)
         except (MistralError, NoResponseError) as error:
             fallback = self.settings.fallback_model
             if fallback == model or not _should_fall_back(error):
                 raise LLMError(str(error)) from error
+            reason = _short_reason(error)
         try:
-            return self._chat_once(request, fallback, purpose, used_fallback=True)
+            # The fallback model may not support reasoning settings, so they are not sent.
+            return self._chat_once(request, fallback, purpose, fallback_reason=reason)
         except (MistralError, NoResponseError) as error:
             raise LLMError(str(error)) from error
 
@@ -155,7 +170,11 @@ class MistralLLM:
         return [item.embedding for item in response.data]
 
     def _chat_once(
-        self, request: dict[str, Any], model: str, purpose: str, used_fallback: bool
+        self,
+        request: dict[str, Any],
+        model: str,
+        purpose: str,
+        fallback_reason: str | None = None,
     ) -> ChatResult:
         started = time.perf_counter()
         response = self._client.chat.complete(model=model, **request)
@@ -173,7 +192,8 @@ class MistralLLM:
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 cost_usd=estimate_cost(model, prompt_tokens, completion_tokens),
-                used_fallback=used_fallback,
+                used_fallback=fallback_reason is not None,
+                fallback_reason=fallback_reason,
             ),
         )
 
@@ -195,6 +215,14 @@ def _should_fall_back(error: Exception) -> bool:
     if status in (404, 429) or status >= 500:
         return True
     return status == 400 and "model" in str(getattr(error, "body", "")).lower()
+
+
+def _short_reason(error: Exception) -> str:
+    """A one-line reason for the details panel, e.g. '400: temperature not supported'."""
+    status = getattr(error, "status_code", None)
+    detail = str(getattr(error, "body", "") or error).replace("\n", " ").strip()
+    prefix = f"{status}: " if status else ""
+    return (prefix + detail)[:200]
 
 
 def _parse_tool_call(call: Any) -> ToolCallRequest:
