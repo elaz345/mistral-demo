@@ -29,7 +29,7 @@ This page records how we worked so the process can be checked.
 | T6 | Router, specialist agents, traced orchestrator, terminal chat |
 | T7 | Streamlit UI: customer view and engineer view with flow diagram |
 | T8 | Evaluation set (50 cases) and scorecard |
-| T9 | README, demo script, final checks |
+| T9 | README and final checks |
 
 ## Decisions I made
 
