@@ -24,9 +24,9 @@ class Settings:
     fallback_model: str = "mistral-small-latest"
     embedding_model: str = "mistral-embed"
     moderation_model: str = "mistral-moderation-2603"
-    # Mistral 5 models reason before answering. The router only classifies, so it
-    # barely needs to think; agents get a little room to plan tool calls.
-    router_reasoning_effort: str = "none"
+    # Mistral 5 models reason before answering. Routing and tool calls are simple steps,
+    # so both use "low", the smallest setting the models accept (checked on the live API).
+    router_reasoning_effort: str = "low"
     agent_reasoning_effort: str = "low"
     request_timeout_ms: int = 30_000
 
