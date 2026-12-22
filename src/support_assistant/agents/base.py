@@ -31,6 +31,7 @@ class ToolRecord:
 @dataclass
 class HandoffTicket:
     ticket_id: str
+    customer_id: str  # from the login session, so the adviser knows who to contact
     priority: str  # "normal" or "urgent"
     summary: str
     category: str

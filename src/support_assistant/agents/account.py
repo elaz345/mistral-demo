@@ -14,7 +14,7 @@ from support_assistant.agents.base import (
     run_tool_loop,
 )
 from support_assistant.config import Settings
-from support_assistant.guardrails import find_unverified_amounts
+from support_assistant.guardrails import contains_amount
 from support_assistant.llm import LLMClient, Message, ToolCallRequest
 from support_assistant.policy import PolicyViolationError, ToolGateway
 from support_assistant.session import CustomerSession
@@ -22,9 +22,10 @@ from support_assistant.tools import ACCOUNT_AGENT_TOOLS, mistral_tools
 
 SYSTEM_PROMPT = """You are a retail bank's assistant, helping a logged-in customer with
 their own accounts. Use the tools to look up balances and recent transactions.
-- Only state figures that come from a tool result. Never estimate or invent numbers.
-- Quote amounts exactly as the tools return them. Do not calculate totals or averages.
-- Amounts are in euros. Refer to accounts by name and last four digits only.
+- Never write amounts or balances yourself. The app adds the figures from the bank's data
+  below your reply, so write at most one short sentence, for example whether a payment
+  has arrived. Do not calculate totals or averages.
+- Refer to accounts by name and last four digits only.
 - If a tool returns "service_unavailable", say our systems are slow right now and suggest
   trying again shortly. If it returns "not_found", say you couldn't find that account.
 - You cannot move money. If asked, say the customer can do it in the app or with an adviser.
@@ -41,7 +42,14 @@ class AccountAgent:
         self.gateway = gateway
         self.settings = settings
 
-    def handle(self, message: str, session: CustomerSession, history: list[Message]) -> AgentReply:
+    def handle(
+        self,
+        message: str,
+        session: CustomerSession,
+        history: list[Message],
+        *,
+        language: str = "en",
+    ) -> AgentReply:
         records: list[ToolRecord] = []
         results: list[dict[str, Any]] = []
 
@@ -86,37 +94,63 @@ class AccountAgent:
             reply.resolved = not loop.exhausted
             return reply
 
-        reply.text = loop.final.content.strip()
-        unverified = find_unverified_amounts(reply.text, _amounts_in(results))
-        if unverified:
-            # Never show a figure we cannot trace to the bank's data: rebuild the answer from it.
-            reply.notes.append(
-                "amount check: " + ", ".join(unverified) + " not in the bank's data; "
-                "reply rebuilt from the data"
+        # Figures are written by code from the bank's data, never by the model. This rules out
+        # misread, invented, whole-number or swapped amounts. The model only adds a short lead-in.
+        lead_in = loop.final.content.strip()
+        if contains_amount(lead_in):
+            reply.notes.append("model wrote figures; removed, figures written by code")
+            lead_in = ""
+        figures = render_account_data(results, language)
+        if figures:
+            reply.notes.append("figures written by code from the bank's data")
+            reply.text = (
+                f"{lead_in}\n\n{figures}" if lead_in else f"{_text('found', language)}\n{figures}"
             )
-            reply.text = render_account_data(results)
-        elif results:
-            reply.notes.append("amount check: all amounts match the bank's data")
+        elif lead_in:
+            reply.text = lead_in
+        else:
+            reply.text = _text("unavailable", language)
         return reply
 
 
-def _amounts_in(results: list[dict[str, Any]]) -> list[str]:
-    amounts = [a["balance"] for r in results for a in r.get("accounts", [])]
-    amounts += [t["amount"] for r in results for t in r.get("transactions", [])]
-    return amounts
+# Fixed text in the languages the assistant serves; anything else falls back to English.
+_TEXT = {
+    "found": {"en": "Here's what I found:", "fr": "Voici ce que j'ai trouvé :",
+              "es": "Esto es lo que he encontrado:"},
+    "ending": {"en": "ending", "fr": "se terminant par", "es": "terminada en"},
+    "unavailable": {
+        "en": "Sorry, I couldn't get your account details just now. Please try again shortly.",
+        "fr": "Désolé, je n'arrive pas à afficher vos comptes pour le moment. "
+              "Réessayez dans un instant.",
+        "es": "Lo siento, ahora mismo no puedo ver sus cuentas. Inténtelo de nuevo en un momento.",
+    },
+}  # fmt: skip
+_ACCOUNT_NAMES = {
+    "Current account": {"fr": "Compte courant", "es": "Cuenta corriente"},
+    "Savings account": {"fr": "Livret d'épargne", "es": "Cuenta de ahorro"},
+}
 
 
-def render_account_data(results: list[dict[str, Any]]) -> str:
-    """An answer built only from tool results, used when the model's figures don't check out."""
-    lines: list[str] = []
-    for result in results:
-        for account in result.get("accounts", []):
-            lines.append(
-                f"{account['name']} ending {account['account_ending']}: "
-                f"{account['balance']} {account['currency']}"
-            )
-        for row in result.get("transactions", []):
-            lines.append(f"{row['date']}  {row['description']}  {row['amount']} EUR")
-    if not lines:
-        return "Sorry, I couldn't get your account details just now. Please try again shortly."
-    return "Here's what I found:\n" + "\n".join(lines)
+def _text(key: str, language: str) -> str:
+    return _TEXT[key].get(language, _TEXT[key]["en"])
+
+
+def render_account_data(results: list[dict[str, Any]], language: str = "en") -> str:
+    """The figures the customer asked for, written from tool results only.
+
+    Shows transactions if any were fetched (balances may only have been looked up to find
+    the account), otherwise balances. Amounts are copied exactly as the bank returned them.
+    Returns "" if there is no data to show.
+    """
+    transactions = [row for r in results for row in r.get("transactions", [])]
+    if transactions:
+        return "\n".join(
+            f"{row['date']}  {row['description']}  {row['amount']} EUR" for row in transactions
+        )
+    ending = _text("ending", language)
+    return "\n".join(
+        f"{_ACCOUNT_NAMES.get(a['name'], {}).get(language, a['name'])} {ending} "
+        f"{a['account_ending']}: {a['balance']} {a['currency']}"
+        for r in results
+        for a in r.get("accounts", [])
+    )

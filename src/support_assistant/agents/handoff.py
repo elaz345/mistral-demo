@@ -29,6 +29,8 @@ SUMMARY_SCHEMA = {
 }
 
 ADVISER_HOURS = "Monday to Friday 8:00 to 20:00, and Saturday 9:00 to 17:00"
+# The demo bank's 24/7 line for stolen cards and unrecognised payments (see help page "contact").
+CARD_LINE = "0800 000 111"
 
 
 class HandoffAgent:
@@ -69,7 +71,9 @@ class HandoffAgent:
             reply.notes.append("summary unavailable, adviser receives the last message")
 
         priority = "urgent" if urgent or category in ("fraud", "vulnerable_customer") else "normal"
-        ticket = HandoffTicket(f"H-{uuid.uuid4().hex[:6].upper()}", priority, summary, category)
+        ticket = HandoffTicket(
+            f"H-{uuid.uuid4().hex[:6].upper()}", session.customer_id, priority, summary, category
+        )
         reply.handoff = ticket
         reply.text = _customer_message(ticket)
         return reply
@@ -81,10 +85,17 @@ def _customer_message(ticket: HandoffTicket) -> str:
             "I'm really sorry you're going through this. I've asked a member of our team to "
             "contact you as a priority. If you are in immediate danger, please call 112."
         )
-    return (
+    message = (
         "I've passed this to an adviser with a summary, so you won't need to repeat yourself. "
         f"Advisers are available {ADVISER_HOURS}. Your reference is {ticket.ticket_id}."
     )
+    if ticket.category == "fraud":
+        # Fraud can't wait for office hours.
+        message += (
+            f" If your card was stolen or you see payments you don't recognise, call the 24/7 "
+            f"card line on {CARD_LINE} now, and lock your card in the app."
+        )
+    return message
 
 
 def _format_transcript(messages: list[Message]) -> str:

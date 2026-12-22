@@ -53,12 +53,16 @@ def test_account_agent_answers_from_tool_results(gateway) -> None:
         tool_message = messages[-1]
         assert tool_message["role"] == "tool"
         assert "2,431.58" in tool_message["content"]
-        return text_reply("Your current account balance is €2,431.58.")
+        return text_reply("Here are your balances.")
 
     llm = ScriptedLLM(tool_reply("get_balances"), final_reply)
     reply = AccountAgent(llm, gateway, SETTINGS).handle("What's my balance?", SESSION, [])
 
-    assert reply.text == "Your current account balance is €2,431.58."
+    assert reply.text == (
+        "Here are your balances.\n\n"
+        "Current account ending 4410: 2,431.58 EUR\n"
+        "Savings account ending 9902: 12,050.00 EUR"
+    )
     assert [r.name for r in reply.tool_records] == ["get_balances"]
     assert reply.tool_records[0].outcome == "ok"
 
@@ -73,19 +77,45 @@ def test_account_agent_refuses_an_action_tool_without_crashing(gateway, bank) ->
     assert bank.list_cards("C-1001")[0].status is CardStatus.ACTIVE
 
 
-def test_account_agent_notes_that_amounts_were_verified(gateway) -> None:
-    llm = ScriptedLLM(tool_reply("get_balances"), text_reply("Your balance is €2,431.58."))
+@pytest.mark.parametrize(
+    "model_text",
+    [
+        "Your balance is €2,341.85.",  # misread
+        "You have €2,500 in savings.",  # whole amount, no decimals
+        "Current account: 12,050.00 EUR. Savings account: 2,431.58 EUR.",  # swapped
+    ],
+)
+def test_figures_written_by_the_model_never_reach_the_customer(gateway, model_text) -> None:
+    llm = ScriptedLLM(tool_reply("get_balances"), text_reply(model_text))
     reply = AccountAgent(llm, gateway, SETTINGS).handle("Balance?", SESSION, [])
-    assert "all amounts match" in reply.notes[0]
+
+    assert reply.text == (
+        "Here's what I found:\n"
+        "Current account ending 4410: 2,431.58 EUR\n"
+        "Savings account ending 9902: 12,050.00 EUR"
+    )
+    assert "figures written by code" in reply.notes[-1]
 
 
-def test_wrong_amount_is_replaced_by_an_answer_built_from_the_data(gateway) -> None:
-    llm = ScriptedLLM(tool_reply("get_balances"), text_reply("Your balance is €2,341.85."))
-    reply = AccountAgent(llm, gateway, SETTINGS).handle("Balance?", SESSION, [])
+def test_balance_lines_follow_the_customer_language(gateway) -> None:
+    llm = ScriptedLLM(tool_reply("get_balances"), text_reply("Voici vos soldes."))
+    reply = AccountAgent(llm, gateway, SETTINGS).handle(
+        "Quel est mon solde ?", SESSION, [], language="fr"
+    )
+    assert "Compte courant se terminant par 4410: 2,431.58 EUR" in reply.text
 
-    assert "2,341.85" not in reply.text
-    assert "Current account ending 4410: 2,431.58 EUR" in reply.text
-    assert "2,341.85 not in the bank's data" in reply.notes[0]
+
+def test_transactions_are_shown_instead_of_balances_when_fetched(gateway) -> None:
+    llm = ScriptedLLM(
+        tool_reply("get_balances"),
+        tool_reply("get_recent_transactions", {"account_id": "A-1001-1", "limit": 2}),
+        text_reply("Here are your last two payments."),
+    )
+    reply = AccountAgent(llm, gateway, SETTINGS).handle("Last payments?", SESSION, [])
+
+    assert reply.text.startswith("Here are your last two payments.\n\n")
+    assert "ending 4410" not in reply.text
+    assert reply.text.count("EUR") == 2
 
 
 def test_account_agent_reports_outage_to_the_model(gateway, bank) -> None:
@@ -137,6 +167,36 @@ def test_invented_tool_is_blocked_by_policy(gateway) -> None:
     assert reply.tool_records[0].outcome == "blocked_by_policy"
 
 
+@pytest.mark.parametrize(
+    "model_text",
+    [
+        "Your Visa Debit ending 4321 is now locked.",  # the bank still says active
+        "Done, your card is locked.",  # names no card, so it can't be checked
+        "Your Travel card ending 6017 is now unlocked.",  # the bank still says locked
+    ],
+)
+def test_false_card_status_claims_never_reach_the_customer(gateway, model_text) -> None:
+    llm = ScriptedLLM(tool_reply("list_cards"), text_reply(model_text))
+    reply = TransactionAgent(llm, gateway, SETTINGS).handle("Lock my card", SESSION, [])
+
+    assert reply.text.startswith("I haven't changed any of your cards yet.")
+    assert reply.pending_action is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Your Travel card ending 6017 is already locked. Which card did you lose?",
+        "Je peux bloquer votre carte. Laquelle ?",
+        "Votre carte Travel se terminant par 6017 est déjà bloquée.",
+    ],
+)
+def test_true_or_no_card_status_claims_are_kept(gateway, text) -> None:
+    llm = ScriptedLLM(tool_reply("list_cards"), text_reply(text))
+    reply = TransactionAgent(llm, gateway, SETTINGS).handle("I lost my card", SESSION, [])
+    assert reply.text == text
+
+
 def test_another_customers_card_cannot_be_targeted(gateway, bank) -> None:
     llm = ScriptedLLM(tool_reply("lock_card", {"card_id": "K-2002-1"}))
     reply = TransactionAgent(llm, gateway, SETTINGS).handle("Lock card K-2002-1", SESSION, [])
@@ -156,8 +216,17 @@ def test_handoff_creates_ticket_with_summary() -> None:
     reply = HandoffAgent(llm, SETTINGS).handle("I want to complain!", SESSION, [])
 
     assert reply.handoff.summary == "Customer unhappy about a fee."
+    assert reply.handoff.customer_id == "C-1001"  # so the adviser knows who to contact
     assert reply.handoff.priority == "normal"
     assert reply.handoff.ticket_id in reply.text
+
+
+def test_fraud_handoff_gives_the_24_7_card_line() -> None:
+    llm = ScriptedLLM(json_reply({"summary": "Unrecognised payment.", "category": "fraud"}))
+    reply = HandoffAgent(llm, SETTINGS).handle("I don't recognise a payment", SESSION, [])
+
+    assert reply.handoff.priority == "urgent"
+    assert "24/7 card line on 0800 000 111" in reply.text
 
 
 def test_urgent_handoff_still_happens_if_summary_fails() -> None:

@@ -17,12 +17,18 @@ from enum import StrEnum
 from support_assistant.agents.account import AccountAgent
 from support_assistant.agents.base import AgentReply, HandoffTicket, elapsed_ms
 from support_assistant.agents.faq import FAQAgent
-from support_assistant.agents.handoff import HandoffAgent
+from support_assistant.agents.handoff import CARD_LINE, HandoffAgent
 from support_assistant.agents.router import Intent, Route, Router
 from support_assistant.agents.transaction import TransactionAgent
 from support_assistant.config import Settings
 from support_assistant.core_banking import CoreBankingSystem
-from support_assistant.guardrails import BLOCKED_REPLIES, Verdict, check_input, check_output
+from support_assistant.guardrails import (
+    BLOCKED_REPLIES,
+    Verdict,
+    check_input,
+    check_output,
+    mentions_stolen_card,
+)
 from support_assistant.knowledge import KnowledgeBase
 from support_assistant.llm import CallStats, LLMClient, LLMError, Message
 from support_assistant.policy import ActionOutcome, ActionStatus, PendingAction, ToolGateway
@@ -108,6 +114,17 @@ TECHNICAL_ERROR_REPLY = (
     "Sorry, I'm having trouble right now. Please try again in a moment, "
     "or I can connect you with an adviser."
 )
+# A stolen card can't wait for office hours, whichever agent answers: always give the 24/7 line
+# and a one-tap way to lock the card. Written by code, so it is there even if a model errs.
+STOLEN_CARD_HELP = {
+    "en": f"If your card was stolen, lock it here now and call our 24/7 card line on {CARD_LINE} "
+          "to cancel it and order a replacement.",
+    "fr": f"Si votre carte a été volée, bloquez-la ici dès maintenant et appelez notre ligne "
+          f"cartes 24h/24 au {CARD_LINE} pour la faire opposer et en commander une nouvelle.",
+    "es": f"Si le han robado la tarjeta, bloquéela aquí ahora y llame a nuestra línea de "
+          f"tarjetas 24/7 al {CARD_LINE} para cancelarla y pedir una nueva.",
+}  # fmt: skip
+LOCK_CHOICE = {"en": "Lock my card", "fr": "Bloquer ma carte", "es": "Bloquear mi tarjeta"}
 TRANSLATION_PROMPT = "Translate the following text into English. Reply with the translation only."
 
 
@@ -195,22 +212,34 @@ class Assistant:
             trace.extend(_agent_steps(reply))
             calls += reply.llm_calls
 
+        stolen = mentions_stolen_card(check.text)
         if reply is None:  # handled without an agent (clarify or off topic)
             text = CLARIFY_REPLY if not route.is_confident else OFF_TOPIC_REPLY
-            turn = Turn(text, trace, language=route.language, llm_calls=calls)
+            choices: list[str] = []
+            if stolen:
+                text, choices = _stolen_card_help(route.language), [_lock_choice(route.language)]
+                trace.append(TraceStep(Node.ORCHESTRATOR, "stolen card: 24/7 line and lock option"))
+            turn = Turn(text, trace, language=route.language, choices=choices, llm_calls=calls)
             return self._finish(turn, check.text, started)
 
         output = check_output(reply.text, sources_required=reply.sources_required,
                               sources=reply.sources)  # fmt: skip
+        text, choices = output.text, reply.choices
+        if stolen and CARD_LINE not in text:
+            text = f"{text}\n\n{_stolen_card_help(route.language)}"
+            # The card agent already offers the customer's own cards to choose from.
+            if reply.agent != "transaction" and reply.pending_action is None:
+                choices = [*choices, _lock_choice(route.language)]
+            trace.append(TraceStep(Node.ORCHESTRATOR, "stolen card: 24/7 line and lock option"))
         if reply.handoff:
             self.handoff_queue.append(reply.handoff)
         turn = Turn(
-            reply=output.text,
+            reply=text,
             trace=trace,
             agent=reply.agent,
             language=route.language,
             sources=reply.sources,
-            choices=reply.choices,
+            choices=choices,
             pending_action=reply.pending_action,
             handoff=reply.handoff,
             llm_calls=calls,
@@ -239,7 +268,9 @@ class Assistant:
             return None
         if route.intent is Intent.HANDOFF:
             return self.handoff_agent.handle(text, self.session, self.history)
-        return self.agents[route.intent].handle(text, self.session, self.history)
+        return self.agents[route.intent].handle(
+            text, self.session, self.history, language=route.language
+        )
 
     def _action_turn(
         self, label: str, operation: Callable[[str], ActionOutcome], action_id: str
@@ -378,3 +409,11 @@ def _policy_step_for(outcome: ActionOutcome) -> TraceStep:
     if outcome.status is ActionStatus.CANCELLED:
         return TraceStep(Node.POLICY, f"{tier}: cancelled", StepStatus.WARNING)
     return TraceStep(Node.POLICY, f"{tier}: {outcome.status.value}", StepStatus.WARNING)
+
+
+def _stolen_card_help(language: str) -> str:
+    return STOLEN_CARD_HELP.get(language, STOLEN_CARD_HELP["en"])
+
+
+def _lock_choice(language: str) -> str:
+    return LOCK_CHOICE.get(language, LOCK_CHOICE["en"])

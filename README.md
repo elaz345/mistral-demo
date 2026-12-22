@@ -47,12 +47,14 @@ How one message is handled:
 4. **The policy layer** decides what actually happens: the customer ID comes from the session,
    never from the model; read tools return masked data; actions become pending until the customer
    confirms; unlock also needs a one-time code; there is no tool that moves money.
-5. **Output checks** verify that every amount (with decimals) in an account answer matches the bank's data
-   (otherwise the answer is rebuilt from the data), mask numbers, replace anything that reads as
-   financial advice, and reject FAQ answers that do not cite a help page.
+5. **Output checks**: balance and transaction figures are written by code from the bank's data,
+   never by the model; a card agent reply that claims a lock or unlock the bank's data does not
+   show is replaced; numbers are masked, anything that reads as financial advice is replaced, and
+   FAQ answers that do not cite a help page are rejected.
 6. **Handoff to a person** happens when the customer asks, complains, reports fraud, asks for
    something the assistant cannot do, may be at risk, or when two messages in a row go unresolved.
-   The adviser receives a summary so the customer does not repeat themselves.
+   The adviser receives the customer ID and a summary, so the customer does not repeat themselves.
+   A stolen card always gets the 24/7 card line and a one-tap lock, whichever agent answers.
 
 Confirming an action does not involve a model at all: the customer's tap goes straight to the
 policy layer.
@@ -67,7 +69,9 @@ policy layer.
 | Double execution on retry | Idempotency key per action | `core_banking.py` |
 | Prompt injection | Rule-based patterns, then Mistral moderation (`jailbreaking` category) | `guardrails.py` |
 | Made-up answers | FAQ answers only from retrieved sections; cited sources verified in code | `agents/faq.py` |
-| Confident wrong numbers | Every amount in an account answer must match the tool results; otherwise the answer is rebuilt from the data | `guardrails.py`, `agents/account.py` |
+| Confident wrong numbers | Balance and transaction lines are written by code from the tool results; figures in the model's text are removed | `agents/account.py`, `guardrails.py` |
+| False "your card is locked" | A status claim must match the card's status from the bank; otherwise the reply is replaced | `agents/transaction.py` |
+| Stolen card out of hours | 24/7 card line and a one-tap lock added by code to every stolen-card reply | `orchestrator.py`, `agents/handoff.py` |
 | Customer going round in circles | Two unresolved messages in a row hand the conversation to an adviser with a summary | `orchestrator.py` |
 | Sensitive numbers in logs or replies | Card numbers and IBANs redacted on the way in and out | `guardrails.py` |
 | Vulnerable customers | Self-harm signals go to an urgent human handoff, not a refusal | `guardrails.py`, `agents/handoff.py` |
@@ -130,8 +134,9 @@ translate the reply for the engineer view. The first three changes for productio
 moderation and routing in parallel, give the account agent one tool that returns balances and
 recent transactions together, and stream the reply to the customer.
 
-**Amount check.** Replaying it over the nine account replies from this run (English, French and
-Spanish formats) flagged no false alarms.
+**Figures written by code.** Since this run, balance and transaction lines are written by code
+from the bank's data rather than by the model, which also covers whole amounts (€2,500) and
+swapped balances. Re-run the evaluation to refresh the numbers above.
 
 ## Design decisions
 
@@ -164,14 +169,12 @@ Spanish formats) flagged no false alarms.
 
 - All data is simulated and kept in memory; nothing persists between sessions.
 - Rule-based injection patterns are a first filter only; the policy layer is the real protection.
-- Fixed messages (confirmations, errors) are in English; model replies follow the customer's language.
+- Some fixed messages (confirmations, handoffs, errors) are in English; model replies, balance
+  lines and the stolen-card help follow the customer's language (English, French or Spanish).
 - The evaluation set is small and written by hand; production needs real conversations.
 - Replies are not streamed.
-- The amount check covers amounts with decimals (e.g. €2,431.58), not whole amounts like €2,500.
-- Only a customer tap can lock or unlock a card, but the model's wording is not checked for
-  claims such as "your card is locked"; the next output check to add.
-- Fraud and stolen-card reports go to an adviser as urgent; the 24/7 card line and a one-tap
-  lock in that reply are a next step.
+- FAQ answers must cite a help page, but nothing yet checks that the cited text supports the
+  answer; the next output check to add.
 - Injection tests are in English; French and Spanish attack cases are a next step.
 
 ## Project layout
@@ -197,7 +200,7 @@ tests/                         unit and end-to-end tests (no API needed)
 ## Development
 
 ```bash
-pytest            # 110 tests, no API key needed (models are scripted)
+pytest            # 136 tests, no API key needed (models are scripted)
 ruff check .      # lint
 ruff format .     # format
 ```

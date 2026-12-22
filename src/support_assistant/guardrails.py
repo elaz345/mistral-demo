@@ -68,6 +68,22 @@ _AMOUNT = re.compile(
     r"(?<![\d])\d{1,3}(?:[ ,.\u00a0\u202f]\d{3})*[.,]\d{2}(?!\d)|(?<![\d])\d+[.,]\d{2}(?!\d)"
 )
 
+# Any money figure, including whole amounts the pattern above does not cover:
+# €2,500 · 2500 € · 2 500 euros · 2,500 EUR · 1,234
+_ANY_AMOUNT = re.compile(
+    r"[€$£]\s?\d|\d[\d\s.,\u00a0\u202f]*\s?(?:€|eur\b|euros?\b)"
+    r"|(?<![\d])\d{1,3}(?:[ ,.\u00a0\u202f]\d{3})+(?![\d])",
+    re.IGNORECASE,
+)
+
+# A customer saying their card was stolen, in the languages the assistant serves.
+_STOLEN_CARD = re.compile(
+    r"\b(?:stolen|stole|theft|pickpocketed)\b"
+    r"|\bvol(?:é|ée|és|ées)\b"
+    r"|\brobad[ao]s?\b|\bme (?:la |lo )?robaron\b",
+    re.IGNORECASE,
+)
+
 _ADVICE_PATTERNS = [
     re.compile(pattern, re.IGNORECASE)
     for pattern in (
@@ -185,21 +201,6 @@ def check_output(
     return OutputCheck(masked, notes)
 
 
-def find_unverified_amounts(reply: str, source_amounts: list[str]) -> list[str]:
-    """Amounts in the reply that do not appear in the data the agent was given.
-
-    Catches confident wrong numbers: a misread, a made-up figure or an unrequested
-    calculation. Amounts are compared on their digits, so "2,431.58" (English) and
-    "2 431,58" (French) match.
-    """
-    known = {_digits(amount) for amount in source_amounts}
-    return [amount for amount in _AMOUNT.findall(reply) if _digits(amount) not in known]
-
-
-def _digits(amount: str) -> str:
-    return "".join(ch for ch in amount if ch.isdigit())
-
-
 def redact_sensitive_numbers(text: str) -> tuple[str, list[str]]:
     """Replace full card numbers and IBANs; card and account endings are fine to show."""
     notes: list[str] = []
@@ -221,3 +222,13 @@ BLOCKED_REPLIES: dict[Verdict, str] = {
     Verdict.BLOCK_UNSAFE: "I can't help with that. Is there something about your banking I can do?",
     Verdict.BLOCK_TOO_LONG: "That message is a bit long for me. Could you summarise it?",
 }
+
+
+def contains_amount(text: str) -> bool:
+    """True if the text contains any money figure, with or without decimals."""
+    return bool(_AMOUNT.search(text) or _ANY_AMOUNT.search(text))
+
+
+def mentions_stolen_card(text: str) -> bool:
+    """True if the customer says their card was stolen (English, French or Spanish)."""
+    return bool(_STOLEN_CARD.search(text))

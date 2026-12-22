@@ -349,8 +349,8 @@ def details(assistant: Assistant, turn: Turn | None) -> None:
     if assistant.handoff_queue:
         st.markdown("**Adviser queue**")
         for ticket in assistant.handoff_queue:
-            st.markdown(f"- `{ticket.ticket_id}` ({ticket.priority}, {ticket.category}): "
-                        f"{ticket.summary}")  # fmt: skip
+            st.markdown(f"- `{ticket.ticket_id}` · customer `{ticket.customer_id}` "
+                        f"({ticket.priority}, {ticket.category}): {ticket.summary}")  # fmt: skip
 
 
 # Sidebar and page ------------------------------------------------------------------------

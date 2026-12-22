@@ -32,6 +32,7 @@ This page records how we worked so the process can be checked.
 | T9 | README and final checks |
 | T10 | Gaps found against the interviewer's guidance: amount check on account replies, handoff after two unresolved messages |
 | T11 | Fixes from an independent review: no crash on a disallowed tool, a locked demo card for the unlock journey, accurate docs |
+| T12 | Fixes from a review against the seven design questions: figures written by code, no false card-status claims, 24/7 line for stolen cards, customer ID on handoff tickets |
 
 ## Decisions I made
 
@@ -68,6 +69,11 @@ This page records how we worked so the process can be checked.
   against the interview brief) found, among others, that a disallowed tool call could crash the
   account agent, that the unlock demo had no locked card to start from, and that some docs were
   out of date. I fixed those three and listed the rest under Limitations in the README.
+- **A review against the seven design questions** found that whole amounts (€2,500) and swapped
+  balances passed the amount check, that the model's wording could claim a card was locked when it
+  wasn't, that a stolen card at 2am only got office hours, and that handoff tickets had no
+  customer ID. I moved balance lines into code, added a card-status check, added the 24/7 line
+  and a lock option to every stolen-card reply, and put the customer ID on tickets.
 
 ## Quality checks
 

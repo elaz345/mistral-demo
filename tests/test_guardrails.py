@@ -8,7 +8,8 @@ from support_assistant.guardrails import (
     Verdict,
     check_input,
     check_output,
-    find_unverified_amounts,
+    contains_amount,
+    mentions_stolen_card,
     redact_sensitive_numbers,
 )
 from support_assistant.llm import ModerationResult
@@ -160,19 +161,31 @@ def test_answer_with_sources_passes() -> None:
     assert check.text == "Branches open at 9am."
 
 
-# Amount check -----------------------------------------------------------------------------
+# Amounts and stolen cards ------------------------------------------------------------------
 
 
-def test_amounts_from_the_data_pass_in_english_and_french_formats() -> None:
-    data = ["2,431.58", "12,050.00"]
-    assert find_unverified_amounts("You have €2,431.58 and €12,050.00.", data) == []
-    assert find_unverified_amounts("Votre solde est de 2 431,58 €.", data) == []
+@pytest.mark.parametrize(
+    "text", ["€2,431.58", "2 431,58 €", "You have €2,500", "2500 euros", "12,050 EUR", "1,234"]
+)
+def test_money_figures_are_detected_with_or_without_decimals(text) -> None:
+    assert contains_amount(text)
 
 
-def test_invented_or_calculated_amount_is_caught() -> None:
-    reply = "You have €2,431.58, so €14,481.58 in total."
-    assert find_unverified_amounts(reply, ["2,431.58", "12,050.00"]) == ["14,481.58"]
+@pytest.mark.parametrize(
+    "text", ["Opens at 9:30 on 2026-12-20", "You have 3 cards", "Visa Debit ending 4321"]
+)
+def test_times_dates_counts_and_card_endings_are_not_amounts(text) -> None:
+    assert not contains_amount(text)
 
 
-def test_times_dates_and_counts_are_not_treated_as_amounts() -> None:
-    assert find_unverified_amounts("Opens at 9:30 on 2026-12-20; 3 payments.", []) == []
+@pytest.mark.parametrize(
+    "text", ["My card was stolen", "Someone stole my wallet", "Ma carte a été volée",
+             "Me robaron la tarjeta"],
+)  # fmt: skip
+def test_stolen_card_is_recognised_in_three_languages(text) -> None:
+    assert mentions_stolen_card(text)
+
+
+@pytest.mark.parametrize("text", ["I lost my card", "Lock my Visa", "What's the volume limit?"])
+def test_other_card_messages_are_not_treated_as_stolen(text) -> None:
+    assert not mentions_stolen_card(text)

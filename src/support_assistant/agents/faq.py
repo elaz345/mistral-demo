@@ -41,7 +41,14 @@ class FAQAgent:
         self.knowledge = knowledge
         self.settings = settings
 
-    def handle(self, message: str, session: CustomerSession, history: list[Message]) -> AgentReply:
+    def handle(
+        self,
+        message: str,
+        session: CustomerSession,
+        history: list[Message],
+        *,
+        language: str = "en",  # unused: the model answers in the customer's language itself
+    ) -> AgentReply:
         hits = self.knowledge.search(message, k=SEARCH_RESULTS)
         notes = [
             f"search ({self.knowledge.mode}): " + ", ".join(h.passage.passage_id for h in hits)

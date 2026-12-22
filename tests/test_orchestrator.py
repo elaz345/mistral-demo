@@ -37,11 +37,12 @@ def visa_status(bank) -> CardStatus:
 
 def test_balance_question_takes_the_account_path(bank) -> None:
     bot = assistant(
-        bank, route("account"), tool_reply("get_balances"), text_reply("You have €2,431.58.")
+        bank, route("account"), tool_reply("get_balances"), text_reply("Here are your balances.")
     )
     turn = bot.send("What's my balance?")
 
-    assert turn.reply == "You have €2,431.58."
+    assert turn.reply.startswith("Here are your balances.")
+    assert "Current account ending 4410: 2,431.58 EUR" in turn.reply
     assert turn.path == [
         Node.MESSAGE,
         Node.INPUT_GUARDRAILS,
@@ -214,3 +215,40 @@ def test_a_resolved_message_resets_the_count(bank) -> None:
     bot.send("What's my balance?")
     third = bot.send("hmm again")
     assert third.handoff is None
+
+
+# Stolen card ------------------------------------------------------------------------------
+
+
+def test_stolen_card_always_gets_the_24_7_line_and_a_lock_option(bank) -> None:
+    answer = json_reply(
+        {"answerable": True, "answer": "Lock it in the app.",
+         "source_ids": ["lost_or_stolen_card#if-your-card-was-stolen"]}
+    )  # fmt: skip
+    bot = assistant(bank, route("faq"), answer)
+    turn = bot.send("My card was stolen at 2am")
+
+    assert "24/7 card line on 0800 000 111" in turn.reply
+    assert turn.choices == ["Lock my card"]
+
+
+def test_stolen_card_help_follows_the_customer_language(bank) -> None:
+    bot = assistant(
+        bank,
+        json_reply({"intent": "off_topic", "language": "fr", "confidence": 0.9}),
+        text_reply("If your card was stolen, ..."),  # English copy for the engineer view
+    )
+    turn = bot.send("On m'a volé ma carte")
+
+    assert "0800 000 111" in turn.reply
+    assert turn.choices == ["Bloquer ma carte"]
+
+
+def test_card_agent_keeps_its_own_card_choices_for_a_stolen_card(bank) -> None:
+    bot = assistant(
+        bank, route("transaction"), tool_reply("list_cards"), text_reply("Which card was stolen?")
+    )
+    turn = bot.send("My card was stolen, lock it")
+
+    assert "0800 000 111" in turn.reply
+    assert turn.choices == ["Visa Debit ending 4321", "Mastercard Credit ending 8890"]
